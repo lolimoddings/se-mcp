@@ -21,8 +21,8 @@ using VRage.Plugins;
 
 // Define assembly version when compiled by Pulsar
 #if !LOCAL_BUILD
-[assembly: AssemblyVersion("2.3.2.0")]
-[assembly: AssemblyFileVersion("2.3.2.0")]
+[assembly: AssemblyVersion("2.3.3.0")]
+[assembly: AssemblyFileVersion("2.3.3.0")]
 #endif
 
 namespace ClientPlugin;
@@ -92,10 +92,8 @@ public sealed class Plugin : IPlugin, ICommonPlugin
     {
         Log.Info("Loading");
 
-        // Load writes a default file when there is none, and File.CreateText needs the directory.
-        var configDir = Path.Combine(MyFileSystem.UserDataPath, ConfigSubDir);
-        Directory.CreateDirectory(configDir);
-        config = PersistentConfig<Config>.Load(Log, Path.Combine(configDir, ConfigFileName));
+        var configPath = Path.Combine(MyFileSystem.UserDataPath, ConfigSubDir, ConfigFileName);
+        config = PersistentConfig<Config>.Load(Log, configPath);
         ClientPlugin.Config.Current = config.Data;
 
         // First launch: a token and the default port, saved like any other change.
@@ -104,6 +102,11 @@ public sealed class Plugin : IPlugin, ICommonPlugin
 
         if (string.IsNullOrWhiteSpace(config.Data.Port))
             config.Data.Port = "9876";
+
+        // A key cleared by hand in the file comes back from Load regenerated, but unsaved: the setter
+        // ran before PersistentConfig subscribed, and the check above finds a key. Raised again, it
+        // is saved like any other change.
+        config.Data.NotifyChanged(nameof(config.Data.SecretKey));
 
         Common.SetPlugin(this);
 
@@ -132,7 +135,7 @@ public sealed class Plugin : IPlugin, ICommonPlugin
         var tools = new ITool[]
         {
             new ExecuteCodeTool(MainExecutor, ParallelExecutor, RenderExecutor, ScriptDefaults.Game, ScriptDefaults.Imports),
-            new ScreenshotTool(MainExecutor)
+            new ScreenshotTool(MainExecutor),
         };
 
         mcpServer = new McpServer(tools, config.Data,

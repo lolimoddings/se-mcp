@@ -14,8 +14,8 @@ using Shared.Se2;
 
 // Define assembly version when compiled by Pulsar
 #if !LOCAL_BUILD
-[assembly: AssemblyVersion("2.3.2.0")]
-[assembly: AssemblyFileVersion("2.3.2.0")]
+[assembly: AssemblyVersion("2.3.3.0")]
+[assembly: AssemblyFileVersion("2.3.3.0")]
 #endif
 
 namespace Client2Plugin;
@@ -78,9 +78,6 @@ public sealed class Plugin : IPlugin, IDisposable, ICommonPlugin
         // No try/catch: Pulsar catches a throwing constructor, logs it, marks the plugin failed and
         // disposes it (PluginInstance.Instantiate).
 
-        // Data\{Name}\ may not exist yet: Load writes a default file when there is none, and
-        // File.CreateText needs the directory.
-        Directory.CreateDirectory(DataDir);
         config = PersistentConfig<Config>.Load(Log, Path.Combine(DataDir, ConfigFileName));
         Client2Plugin.Config.Current = config.Data;
 
@@ -92,6 +89,11 @@ public sealed class Plugin : IPlugin, IDisposable, ICommonPlugin
         // and SE1 server 9000-9009 so all three run side by side.
         if (string.IsNullOrWhiteSpace(config.Data.Port))
             config.Data.Port = "6789";
+
+        // A key cleared by hand in the file comes back from Load regenerated, but unsaved: the setter
+        // ran before PersistentConfig subscribed, and the check above finds a key. Raised again, it
+        // is saved like any other change.
+        config.Data.NotifyChanged(nameof(config.Data.SecretKey));
 
         Common.SetPlugin(this);
 
@@ -110,7 +112,7 @@ public sealed class Plugin : IPlugin, IDisposable, ICommonPlugin
         var tools = new ITool[]
         {
             new ExecuteCodeTool(MainExecutor, ParallelExecutor, RenderExecutor, ScriptDefaults.Game, ScriptDefaults.Imports),
-            new ScreenshotTool(MainExecutor)
+            new ScreenshotTool(MainExecutor),
         };
 
         mcpServer = new McpServer(tools, config.Data,

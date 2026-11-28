@@ -117,8 +117,11 @@ public sealed class Compiler(FieldInfo guardKillId, FieldInfo guardLaneThread, M
     // __REPL__ can't hold it, as setting a static field runs its type's initializer first, and
     // class_body's static initializers would print before Console existed. `= null` emits no
     // initializer; it only keeps CS0649 out of failed compiles.
+    //
+    // __REPL__ is internal because nothing outside the script names it: CompilationResult and
+    // InjectGuards find it by name.
     private const string ClassPrefix = """
-public class __REPL__
+internal class __REPL__
 {
     static class __Out { public static global::System.IO.TextWriter W = null; }
     static global::System.IO.TextWriter Console => __Out.W;
@@ -162,9 +165,9 @@ using System;
 namespace System.Runtime.CompilerServices
 {
     [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
-    public sealed class IgnoresAccessChecksToAttribute : Attribute
+    public sealed class IgnoresAccessChecksToAttribute(string assemblyName) : Attribute
     {
-        public IgnoresAccessChecksToAttribute(string assemblyName) { }
+        public string AssemblyName { get; } = assemblyName;
     }
 }
 """;
@@ -225,7 +228,7 @@ namespace System.Runtime.CompilerServices
         ParseText = syntaxTreeCsharpType.GetMethod("ParseText",
             BindingFlags.Public | BindingFlags.Static, null,
             [typeof(string), parseOptsType, typeof(string),
-             typeof(System.Text.Encoding), typeof(CancellationToken)], null);
+             typeof(Encoding), typeof(CancellationToken)], null);
 
         CompilationCreate = compilationCsharpType.GetMethod("Create",
             BindingFlags.Public | BindingFlags.Static, null,
@@ -525,39 +528,77 @@ namespace System.Runtime.CompilerServices
         // Pulsar and Magnetar copy the manifest's NuGet files, culture folders included, into the
         // plugin's Bin folder, beside this assembly (DevFolder: LocalFolderPlugin.InstallDependencies;
         // GitHub: GitHubPlugin.CompileFromSource, into PluginCache.BinDirectory). A plugin with nothing
-        // beside it (dropped into Local, or loaded from bytes, with no Location) falls through to the
-        // paths below.
+        // beside it (dropped into Local, or loaded from bytes, with no Location) gets the game's.
         var dir = Path.GetDirectoryName(typeof(Compiler).Assembly.Location);
         if (!string.IsNullOrEmpty(dir) && File.Exists(Path.Combine(dir, "Microsoft.CodeAnalysis.CSharp.dll")))
         {
             try
             {
                 var context = new RoslynLoadContext(dir);
-                return (
-                    context.LoadFromAssemblyName(new AssemblyName("Microsoft.CodeAnalysis.CSharp")),
-                    context.LoadFromAssemblyName(new AssemblyName("Microsoft.CodeAnalysis")));
+                var csharp = context.LoadFromAssemblyName(new AssemblyName("Microsoft.CodeAnalysis.CSharp"));
+                var common = context.LoadFromAssemblyName(new AssemblyName("Microsoft.CodeAnalysis"));
+                DropVisibilityRule(csharp);
+                return (csharp, common);
             }
             catch (Exception ex)
             {
-                Common.Logger.Warning($"isolated Roslyn load failed ({ex.GetType().Name}), trying the default context");
+                Common.Logger.Warning($"isolated Roslyn load failed: {ex.GetType().Name}");
             }
         }
-#endif
+#else
+        // net48 only, so a game shipping 5.3 can't pass for ours: SE1 won't upgrade, SE2 has no net48.
         try
         {
             var csharp = Assembly.Load(MakeAssemblyName("Microsoft.CodeAnalysis.CSharp", 5, 3, 0, 0));
             var common = Assembly.Load(MakeAssemblyName("Microsoft.CodeAnalysis", 5, 3, 0, 0));
-            return (csharp, common);
+            // The loaders' name-only resolvers can answer the pin with the game's copy, no exception.
+            if (csharp.GetName().Version == new Version(5, 3, 0, 0))
+            {
+                DropVisibilityRule(csharp);
+                return (csharp, common);
+            }
+            Common.Logger.Warning($"asked for Roslyn 5.3, got {csharp.GetName().Version}");
         }
         catch (Exception ex)
         {
-            Common.Logger.Warning($"NuGet Roslyn unavailable ({ex.GetType().Name}), using game Roslyn");
+            Common.Logger.Warning($"NuGet Roslyn unavailable: {ex.GetType().Name}");
         }
+#endif
 
+        Common.Logger.Warning("using the game's Roslyn, unpatched: CS0050-family errors stay");
         return (
             Assembly.Load("Microsoft.CodeAnalysis.CSharp"),
             Assembly.Load("Microsoft.CodeAnalysis"));
     }
+
+    // ignoreaccess, the part IgnoreAccessibility doesn't reach. That flag covers name lookup;
+    // "inconsistent accessibility" (CS0050-CS0061, CS0703, CS7025) is a rule of its own that asks for
+    // real friend access, so a script could name an internal type yet not keep one in a field.
+    // IsAsRestrictive answers it, and every caller (checked on Roslyn 5.3.0) only decides from that
+    // whether to report an error, so a script that compiled without this compiles to the same IL with
+    // it. The CLR has no such rule. Overriding an internal virtual is another check, still CS0115.
+    //
+    // Only for our own copy, which is why LoadRoslyn calls it where it has one: the game's compiles
+    // its mods too and isn't ours to change.
+    private static void DropVisibilityRule(Assembly csharp)
+    {
+        try
+        {
+            new HarmonyLib.Harmony("SeMcp.Roslyn").Patch(
+                csharp.GetType("Microsoft.CodeAnalysis.CSharp.Symbols.TypeSymbolExtensions", throwOnError: true)!
+                    .GetMethod("IsAsRestrictive", BindingFlags.NonPublic | BindingFlags.Static)
+                    ?? throw new MissingMethodException("TypeSymbolExtensions", "IsAsRestrictive"),
+                postfix: new HarmonyLib.HarmonyMethod(typeof(Compiler), nameof(AlwaysAsRestrictive)));
+        }
+        catch (Exception ex)
+        {
+            // Scripts still compile, as they did before this: it only adds what they can declare.
+            Common.Logger.Warning($"couldn't drop the inconsistent-accessibility rule: {ex.Message}");
+        }
+    }
+
+    // ReSharper disable once InconsistentNaming RedundantAssignment
+    private static void AlwaysAsRestrictive(ref bool __result) => __result = true;
 
 #if NETCOREAPP
     // Serves Microsoft.CodeAnalysis* and their culture-folder satellites from the plugin's
@@ -575,14 +616,14 @@ namespace System.Runtime.CompilerServices
             return File.Exists(path) ? LoadFromAssemblyPath(path) : null;
         }
     }
-#endif
-
+#else
     private static AssemblyName MakeAssemblyName(string name, int major, int minor, int build, int rev)
     {
         var an = new AssemblyName(name) { Version = new Version(major, minor, build, rev) };
         an.SetPublicKeyToken([0x31, 0xbf, 0x38, 0x56, 0xad, 0x36, 0x4e, 0x35]);
         return an;
     }
+#endif
 
     private static object CallWithDefaults(MethodInfo method, object target, params object[] leading) =>
         method.Invoke(target, FillDefaults(method.GetParameters(), leading));
@@ -649,7 +690,7 @@ namespace System.Runtime.CompilerServices
         {
             ReadSymbols = true,
             SymbolStream = new MemoryStream(pdb),
-            SymbolReaderProvider = new PortablePdbReaderProvider()
+            SymbolReaderProvider = new PortablePdbReaderProvider(),
         });
         var replType = asm.MainModule.Types.FirstOrDefault(t => t.Name == "__REPL__");
         if (replType == null)
@@ -720,7 +761,7 @@ namespace System.Runtime.CompilerServices
         {
             WriteSymbols = true,
             SymbolStream = pdbOut,
-            SymbolWriterProvider = new PortablePdbWriterProvider()
+            SymbolWriterProvider = new PortablePdbWriterProvider(),
         });
         return (peOut.ToArray(), pdbOut.ToArray());
     }
@@ -778,7 +819,7 @@ namespace System.Runtime.CompilerServices
                 accept,
                 il.Create(OpCodes.Br, end),
                 reject,
-                end
+                end,
             ];
             foreach (var ins in filter)
                 il.InsertBefore(origHandlerStart, ins);
@@ -829,7 +870,7 @@ namespace System.Runtime.CompilerServices
             il.Create(OpCodes.Call, threadId),
             il.Create(OpCodes.Volatile),
             il.Create(OpCodes.Ldsfld, laneThreadRef),
-            il.Create(OpCodes.Bne_Un, alive)
+            il.Create(OpCodes.Bne_Un, alive),
         ];
 
         public Instruction[] Throw(ILProcessor il, Instruction alive) =>
@@ -845,7 +886,7 @@ namespace System.Runtime.CompilerServices
         ["System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1"] = typeof(ScriptTaskBuilder<>),
         ["System.Runtime.CompilerServices.AsyncValueTaskMethodBuilder"] = typeof(ScriptTaskBuilder),
         ["System.Runtime.CompilerServices.AsyncValueTaskMethodBuilder`1"] = typeof(ScriptTaskBuilder<>),
-        ["System.Runtime.CompilerServices.AsyncIteratorMethodBuilder"] = typeof(ScriptIteratorBuilder)
+        ["System.Runtime.CompilerServices.AsyncIteratorMethodBuilder"] = typeof(ScriptIteratorBuilder),
     };
 
     // A module refers to each type it uses from elsewhere through one type reference: the state machines'
@@ -952,7 +993,7 @@ namespace System.Runtime.CompilerServices
         { Code.Bgt_Un_S, OpCodes.Bgt_Un },
         { Code.Ble_Un_S, OpCodes.Ble_Un },
         { Code.Blt_Un_S, OpCodes.Blt_Un },
-        { Code.Leave_S, OpCodes.Leave }
+        { Code.Leave_S, OpCodes.Leave },
     };
 
     private static void WidenShortBranches(Mono.Cecil.Cil.MethodBody body)

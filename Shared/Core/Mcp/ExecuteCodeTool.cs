@@ -34,13 +34,17 @@ public sealed class ExecuteCodeTool : ITool
         // a usings item written with its own `using` or `;` doubles them; either way the error names the
         // field to fix. The usings examples show the bare form; the last one is an extern alias, which
         // the template declares for every clashing assembly (ScriptReferences, Compiler.BuildShared).
+        //
+        // `code` names the iterator and `yield break` because models write `return` there by habit,
+        // which is CS1622 on every target, parallel's async iterator included.
         SchemaJson = ToolSchema.Build(Name,
             $"Run C# inside the running {game} game; returns what the script writes to Console. "
             + "Internal and protected types and members are accessible directly; private ones need reflection. "
             + "Scripts compile as Debug. "
             + imports,
             new ToolSchema.Param("code",
-                "Statements of the script's entry method. To wait: `await` on \"parallel\", `yield return null` (next frame) elsewhere.",
+                "Statements of the script's entry method, an iterator on every target. "
+                + "To return early: `yield break`. To wait: `await` on \"parallel\", `yield return null` (next frame) elsewhere.",
                 required: true),
             new ToolSchema.Param("class_body",
                 "Members of the script's class, visible to `code`: methods, fields, nested types, [DllImport] externs."),

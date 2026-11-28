@@ -14,7 +14,9 @@ internal static class SessionGate
 {
     public static bool IsClientOnlySession()
     {
+#pragma warning disable CA1416
         var app = Singleton<VRageCore>.Instance.Engine.TryGet<GameAppComponent>();
-        return app != null && app.ClientSession != null && app.ServerSession == null;
+        return app is { ClientSession: not null, ServerSession: null };
+#pragma warning restore CA1416
     }
 }

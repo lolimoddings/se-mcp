@@ -373,7 +373,7 @@ internal static class ScriptReferences
             {
                 HandleKind.MethodDefinition => md.GetMethodDefinition((MethodDefinitionHandle)ctor).GetDeclaringType(),
                 HandleKind.MemberReference => md.GetMemberReference((MemberReferenceHandle)ctor).Parent,
-                _ => default
+                _ => default,
             };
             if (IsNamed(md, owner, ns, name)) return true;
         }

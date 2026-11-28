@@ -29,6 +29,10 @@ public class PluginConfig : IPluginConfig
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propName));
     }
 
+    // Raises a change that went unheard: one a setter made while Load deserialized, before
+    // PersistentConfig subscribed. Magnetar's PluginConfig, the server's base, has the same method.
+    internal void NotifyChanged(string propName) => OnPropertyChanged(propName);
+
     // Empty until the plugin puts its default here, which is then saved. The defaults keep each
     // host's ten ports apart, so all can run at once: SE1 9876, SE1's server 9000, SE2 6789. An
     // override forwards to this one, which keeps the value and raises the change.
@@ -38,7 +42,8 @@ public class PluginConfig : IPluginConfig
         set => SetValue(ref field, value);
     } = "";
 
-    // Empty becomes a fresh token, saved like any other change.
+    // Empty becomes a fresh token, saved like any other change. Inside Load nothing hears it yet,
+    // so each plugin's Init raises it again (NotifyChanged).
     public virtual string SecretKey
     {
         get;

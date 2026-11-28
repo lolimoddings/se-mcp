@@ -136,7 +136,7 @@ public sealed class ParallelExecutor(string denialMessage, string defaultUsings)
                 IsBackground = true,
                 Name = "SeMcp parallel #" + result.ScriptId,
                 CurrentCulture = culture,
-                CurrentUICulture = uiCulture
+                CurrentUICulture = uiCulture,
             };
             if (s.Finished) return;   // killed while it compiled
             s.Worker = worker;        // before Start: Nudge must see every thread that can run a script

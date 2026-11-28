@@ -47,9 +47,11 @@ public sealed class McpServer : IDisposable
         sb.Append("]}");
         toolsListJson = sb.ToString();
 
-        // Launch constants only: a client reads this once per session.
+        // Launch constants only: a client reads this once per session. The OS is the one the process
+        // sees: .NET Framework pads it with a space, and Wine names the Windows it emulates.
+        var os = RuntimeInformation.OSDescription.Trim() + (IsWine() ? " under Wine" : "");
         var instructions = JsonEncodedText.Encode(
-            $"{game} on {RuntimeInformation.FrameworkDescription}, {(dedicated ? "dedicated server" : "physical client")}.");
+            $"{game} on {RuntimeInformation.FrameworkDescription}, {os}, {(dedicated ? "dedicated server" : "physical client")}.");
         // AssemblyVersion is the only one MSBuild and Pulsar builds emit alike.
         var version = typeof(McpServer).Assembly.GetName().Version;
         initResultJson = $$$"""{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"SeMcp","version":"{{{version}}}"},"instructions":"{{{instructions}}}"}""";
@@ -413,4 +415,19 @@ public sealed class McpServer : IDisposable
         for (var i = 0; i < a.Length; i++) diff |= a[i] ^ b[i];
         return diff == 0;
     }
+
+    // Wine's ntdll exports wine_get_version, Windows' doesn't; Proton is Wine. Not reached on Linux,
+    // which has no kernel32.
+    private static bool IsWine() =>
+        RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+        && GetProcAddress(GetModuleHandle("ntdll.dll"), "wine_get_version") != 0;
+
+    [DllImport("kernel32", CharSet = CharSet.Unicode)]
+    private static extern nint GetModuleHandle(string name);
+
+    // ANSI is the only form there is (no GetProcAddressW). CharSet.Unicode, CA2101's quick fix, hands it
+    // UTF-16, which it reads as a one-letter name and finds nothing; what CA2101 asks of an ANSI string
+    // is strict mapping instead.
+    [DllImport("kernel32", CharSet = CharSet.Ansi, BestFitMapping = false, ThrowOnUnmappableChar = true)]
+    private static extern nint GetProcAddress(nint module, string name);
 }

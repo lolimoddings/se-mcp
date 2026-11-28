@@ -287,7 +287,7 @@ public sealed class Executor(
             Id = result.ScriptId,
             Item = item,
             Compiled = result,
-            Output = new Capture()
+            Output = new Capture(),
         });
     }
 

@@ -123,7 +123,7 @@ Your input maps 1:1 onto three C# layers, which are spliced into a wrapper:
 
 ```csharp
 // <usings>            ← extra "using" lines (defaults already imported)
-public class __REPL__
+internal class __REPL__
 {
     static TextWriter Console => …;   // your output — from code, class_body, nested types, any thread
     // <class_body>     ← methods, fields, nested types, [DllImport] — class-level
@@ -158,6 +158,15 @@ public class __REPL__
   assembly not loaded yet that would still change what a name already means in a
   script is reached through an extern alias instead, its name with `_` for `.`:
   `Foo_Bar::Namespace.Type`.
+- Internal types also work in `class_body` declarations: fields, properties,
+  signatures, base classes and constraints, at any access level. Overriding an
+  `internal` virtual is still CS0115. If the plugin ever falls back to the game's
+  own Roslyn, which it never patches, C#'s "inconsistent accessibility" rule
+  applies (CS0050 and friends): keep internal types to `private` methods and
+  method bodies there.
+- The wrapper is `internal`, so types declared in `class_body` aren't publicly
+  visible, even `public` ones (`Type.IsVisible` is false): anything that insists
+  on public types, `XmlSerializer` for one, refuses them.
 - Compile errors come back per field with corrected line numbers:
   `code(3,9): error CS0103: ...`, and so do the script's own frames in a
   stack trace: `... in code:line 3`.
@@ -283,7 +292,9 @@ For anyone reading or extending the code:
   `BinderFlags.IgnoreAccessibility` at compile time, plus an injected
   `[assembly: IgnoresAccessChecksTo]` per referenced assembly at runtime (its
   attribute is self-declared — source wins over the copies Harmony and other
-  plugins ship, so no ambiguity). It then rewrites the emitted IL with
+  plugins ship, so no ambiguity). On its own Roslyn, never the game's, a Harmony
+  postfix on `IsAsRestrictive` drops the "inconsistent accessibility" rule, which
+  that flag doesn't reach. It then rewrites the emitted IL with
   **Mono.Cecil** to inject the guard, and points the script's reference to each
   BCL async method builder at SeMcp's own.
 - **`ScriptBuilders`** — those builders, member for member the same as the BCL's,

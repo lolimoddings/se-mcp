@@ -16,8 +16,8 @@ using VRage.Plugins;
 
 // Define assembly version when compiled by Magnetar
 #if !LOCAL_BUILD
-[assembly: AssemblyVersion("2.3.2.0")]
-[assembly: AssemblyFileVersion("2.3.2.0")]
+[assembly: AssemblyVersion("2.3.3.0")]
+[assembly: AssemblyFileVersion("2.3.3.0")]
 #endif
 
 namespace ServerPlugin;
@@ -35,7 +35,8 @@ public sealed class Plugin : IPlugin, ICommonPlugin
 
     [UsedImplicitly]
     public Config PluginConfig => config?.Data;
-    // Under UserDataPath itself, as the template has it; the client's Storage\ is for SeMcp 0.x.
+    // Where every SeMcp server has kept its .cfg (UserDataPath\), so existing tokens still load.
+    // The template has since moved its server's into Storage\; following it would strand them.
     private const string ConfigFileName = $"{Name}.cfg";
 
     // Main and parallel: a dedicated server has no render thread.
@@ -75,6 +76,11 @@ public sealed class Plugin : IPlugin, ICommonPlugin
         if (string.IsNullOrWhiteSpace(config.Data.Port))
             config.Data.Port = "9000";
 
+        // A key cleared by hand in the file comes back from Load regenerated, but unsaved: the setter
+        // ran before PersistentConfig subscribed, and the check above finds a key. Raised again, it
+        // is saved like any other change.
+        config.Data.NotifyChanged(nameof(config.Data.SecretKey));
+
         Common.SetPlugin(this);
 
         // No patches, no main lane pump: nothing to serve. PatchHelpers logs why.
@@ -96,7 +102,7 @@ public sealed class Plugin : IPlugin, ICommonPlugin
         // No render lane: the schema offers main and parallel, and refuses "render".
         var tools = new ITool[]
         {
-            new ExecuteCodeTool(_mainExecutor, _parallelExecutor, null, ScriptDefaults.Game, ScriptDefaults.Imports)
+            new ExecuteCodeTool(_mainExecutor, _parallelExecutor, null, ScriptDefaults.Game, ScriptDefaults.Imports),
         };
 
         mcpServer = new McpServer(tools, config.Data,

@@ -8,7 +8,8 @@ namespace Shared.Logging;
 public class LogFormatter
 {
     private const int MaxExceptionDepth = 100;
-    private readonly ThreadLocal<StringBuilder> threadLocalStringBuilder = new ThreadLocal<StringBuilder>();
+    private readonly ThreadLocal<StringBuilder> threadLocalStringBuilder =
+        new ThreadLocal<StringBuilder>();
     private readonly string prefix;
 
     protected LogFormatter(string prefix)
@@ -27,7 +28,8 @@ public class LogFormatter
             threadLocalStringBuilder.Value = sb;
         }
 
-        message ??= "";
+        if (message == null)
+            message = "";
 
         sb.Append(prefix);
 
